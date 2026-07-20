@@ -1304,6 +1304,7 @@ dependencies = [
 name = "taskee"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "crossterm",
  "ratatui",
  "ratatui-textarea",

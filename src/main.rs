@@ -1,5 +1,6 @@
-use std::io::{self, Write};
+use std::{io::Write, path::PathBuf};
 
+use anyhow::{Context, Result, bail};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{DefaultTerminal, widgets::ListState};
 use ratatui_textarea::TextArea;
@@ -7,7 +8,17 @@ use serde::{Deserialize, Serialize};
 
 mod ui;
 
-const SAVEFILE: &str = "~/.taski.json";
+fn savefile() -> Result<PathBuf> {
+    let name = ".taski.json";
+    let mut dir = match (std::env::home_dir(), std::env::current_dir()) {
+        (Some(home_dir), _) => home_dir,
+        (None, Ok(cwd)) => cwd,
+        (None, Err(_)) => bail!("No home dir, and can't find current dir!"),
+    };
+
+    dir.push(name);
+    Ok(dir)
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Task {
@@ -69,27 +80,29 @@ impl<'a> App<'a> {
     }
 
     /// runs the application's main loop until the user quits
-    pub fn run(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
+    pub fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
         while !self.exit {
-            terminal.draw(|frame| self.draw(frame))?;
+            terminal
+                .draw(|frame| self.draw(frame))
+                .context("Failed to draw to terminal")?;
             self.update()?;
         }
         Ok(())
     }
 
-    fn update(&mut self) -> io::Result<()> {
-        match event::read()? {
+    fn update(&mut self) -> Result<()> {
+        match event::read().context("Failed to read event")? {
             // it's important to check that the event is a key press event as
             // crossterm also emits key release and repeat events on Windows.
-            Event::Key(key_event) if key_event.kind == KeyEventKind::Press => {
-                self.handle_key_event(key_event)?
-            }
+            Event::Key(key_event) if key_event.kind == KeyEventKind::Press => self
+                .handle_key_event(key_event)
+                .with_context(|| format!("Failed to handle key event {key_event:?}"))?,
             _ => {}
         };
         Ok(())
     }
 
-    fn handle_key_event(&mut self, key_event: KeyEvent) -> io::Result<()> {
+    fn handle_key_event(&mut self, key_event: KeyEvent) -> Result<()> {
         match self.mode {
             Mode::Main => match key_event.code {
                 KeyCode::Char('q') | KeyCode::Esc => self.exit()?,
@@ -171,17 +184,26 @@ impl<'a> App<'a> {
         self.mode = Mode::Main;
     }
 
-    fn exit(&mut self) -> io::Result<()> {
+    fn exit(&mut self) -> Result<()> {
         self.exit = true;
+
         // Save saved_state
-        let mut f = std::fs::File::create(SAVEFILE)?;
-        f.write_all(serde_json::to_string_pretty(&self.state.saved_state)?.as_bytes())?;
+        let savefile = savefile()?;
+        let mut f = std::fs::File::create(&savefile)
+            .with_context(|| format!("Failed to create {savefile:?}"))?;
+        f.write_all(
+            serde_json::to_string_pretty(&self.state.saved_state)
+                .with_context(|| format!("Failed to serialise {:#?}", self.state.saved_state))?
+                .as_bytes(),
+        )
+        .with_context(|| format!("Failed to write to {savefile:?}"))?;
         Ok(())
     }
 }
 
-fn main() -> io::Result<()> {
-    let saved_state = match std::fs::read_to_string(SAVEFILE) {
+fn main() -> Result<()> {
+    let savefile = savefile()?;
+    let saved_state = match std::fs::read_to_string(savefile) {
         Ok(s) => serde_json::from_str(&s).expect("Should be valid JSON"),
         Err(_) => SavedState::default(),
     };
