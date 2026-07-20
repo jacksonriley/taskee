@@ -1,8 +1,8 @@
-use std::{io::Write, path::PathBuf};
+use std::{collections::HashMap, io::Write, path::PathBuf};
 
 use anyhow::{Context, Result, bail};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ratatui::{DefaultTerminal, widgets::ListState};
+use ratatui::{DefaultTerminal, text::Span, widgets::ListState};
 use ratatui_textarea::TextArea;
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +18,33 @@ fn savefile() -> Result<PathBuf> {
 
     dir.push(name);
     Ok(dir)
+}
+
+trait KeyHandler {
+    fn matches(code: &KeyCode) -> bool;
+    fn description() -> &'static str;
+    fn key() -> &'static str;
+    fn handle(app: &mut App) -> Result<()>;
+}
+
+struct QuitHandler;
+
+impl KeyHandler for QuitHandler {
+    fn description() -> &'static str {
+        "Does some quitting"
+    }
+
+    fn key() -> &'static str {
+        "<Q>"
+    }
+
+    fn handle(state: &mut State) -> Result<()> {
+        app.exit()
+    }
+
+    fn matches(code: &KeyCode) -> bool {
+        matches!(code, KeyCode::Char('q'))
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -99,6 +126,29 @@ impl<'a> App<'a> {
                 .with_context(|| format!("Failed to handle key event {key_event:?}"))?,
             _ => {}
         };
+        Ok(())
+    }
+
+    fn handlers(&self) -> HashMap<KeyCode, Box<dyn Fn(&mut Self) -> Result<()>>> {
+        let foo: Box<dyn Fn(&mut Self) -> Result<()>> = Box::new(|_| Ok(()));
+        let main_handlers: HashMap<KeyCode, Box<dyn Fn(&mut Self) -> Result<()>>> =
+            HashMap::from([
+                (KeyCode::Char('q'), foo),
+                (KeyCode::Esc, Box::new(|selfm: &mut Self| selfm.exit()) as _),
+            ]);
+
+        match &self.mode {
+            Mode::Main => main_handlers,
+            Mode::Editing(editing) => todo!(),
+        }
+    }
+
+    fn handle_two(&mut self, key_event: KeyEvent) -> Result<()> {
+        for (code, action) in self.handlers() {
+            if key_event.code == code {
+                return action(self);
+            }
+        }
         Ok(())
     }
 
