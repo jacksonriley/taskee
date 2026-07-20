@@ -38,7 +38,7 @@ impl KeyHandler for QuitHandler {
         "<Q>"
     }
 
-    fn handle(state: &mut State) -> Result<()> {
+    fn handle(app: &mut App) -> Result<()> {
         app.exit()
     }
 
