@@ -1,12 +1,13 @@
-use std::{io::Write, path::PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{self, Event, KeyEvent, KeyEventKind};
 use ratatui::{DefaultTerminal, widgets::ListState};
 use ratatui_textarea::TextArea;
 use serde::{Deserialize, Serialize};
 
 mod ui;
+mod update;
 
 fn savefile() -> Result<PathBuf> {
     let name = ".taski.json";
@@ -68,10 +69,6 @@ pub struct App<'a> {
     exit: bool,
 }
 
-fn create_textarea<'a>(lines: Vec<String>) -> TextArea<'a> {
-    TextArea::new(lines)
-}
-
 impl<'a> App<'a> {
     pub fn from_saved_state(saved_state: SavedState) -> Self {
         let mut ret = Self::default();
@@ -103,100 +100,13 @@ impl<'a> App<'a> {
     }
 
     fn handle_key_event(&mut self, key_event: KeyEvent) -> Result<()> {
-        match self.mode {
-            Mode::Main => match key_event.code {
-                KeyCode::Char('q') | KeyCode::Esc => self.exit()?,
-                KeyCode::Char('o') => self.mode = Mode::Editing(Editing::default()),
-                KeyCode::Char('i') => {
-                    // Get currently selected item
-                    let current_task_idx = self.state.list_state.selected();
-                    // Seed editing text if possible
-                    let editing_state = current_task_idx.map_or_else(Editing::default, |idx| {
-                        let current_task =
-                            self.state.saved_state.tasks.get(idx).expect(
-                                "Tried to get idx we were given from `list_state.selected()`",
-                            );
-                        Editing {
-                            title: create_textarea(vec![current_task.title.clone()]),
-                            description: create_textarea(current_task.description.clone()),
-                            focus: EditingFocus::Title,
-                            task_idx: Some(idx),
-                        }
-                    });
-                    self.mode = Mode::Editing(editing_state)
-                }
-                KeyCode::Char('k') | KeyCode::Up => self.state.list_state.scroll_up_by(1),
-                KeyCode::Char('j') | KeyCode::Down => self.state.list_state.scroll_down_by(1),
-
-                _ => {}
-            },
-            Mode::Editing(ref mut editing) => match key_event.code {
-                KeyCode::Enter if (key_event.modifiers & KeyModifiers::ALT).bits() != 0 => {
-                    match editing.focus {
-                        EditingFocus::Title => {} // Don't allow multi-line titles
-                        EditingFocus::Description => editing.description.insert_newline(),
-                    }
-                }
-                KeyCode::Enter => {
-                    let (title, description, task_idx) = (
-                        editing.title.clone(),
-                        editing.description.clone(),
-                        editing.task_idx,
-                    );
-                    let title = title.into_lines().into_iter().next().unwrap();
-                    // Reject a blank title: an empty task renders as an unselectable-looking row, so stay in editing
-                    // mode instead.
-                    if title.trim().is_empty() {
-                        return Ok(());
-                    }
-                    self.save_edits(title, description.into_lines(), task_idx);
-                }
-                KeyCode::Tab => editing.focus = EditingFocus::Description,
-                KeyCode::BackTab => editing.focus = EditingFocus::Title,
-                KeyCode::Esc => self.mode = Mode::Main,
-                _ => {
-                    // Anything else, forward to the relevant textarea.
-                    let to_edit = match editing.focus {
-                        EditingFocus::Title => &mut editing.title,
-                        EditingFocus::Description => &mut editing.description,
-                    };
-                    to_edit.input(key_event);
-                }
-            },
+        let bindings = match self.mode {
+            Mode::Main => update::main::MAIN_BINDINGS,
+            Mode::Editing(_) => update::editing::EDITING_BINDINGS,
+        };
+        if let Some(matched_keybinding) = bindings.iter().find(|kb| (kb.matches)(key_event)) {
+            (matched_keybinding.update)(self, key_event)?;
         }
-        Ok(())
-    }
-
-    fn save_edits(&mut self, title: String, description: Vec<String>, task_idx: Option<usize>) {
-        let new_task = Task { title, description };
-        match task_idx {
-            None => self.state.saved_state.tasks.push(new_task),
-            Some(idx) => {
-                *self
-                    .state
-                    .saved_state
-                    .tasks
-                    .get_mut(idx)
-                    .expect("Shouldn't be given an invalid idx") = new_task
-            }
-        }
-
-        self.mode = Mode::Main;
-    }
-
-    fn exit(&mut self) -> Result<()> {
-        self.exit = true;
-
-        // Save saved_state
-        let savefile = savefile()?;
-        let mut f = std::fs::File::create(&savefile)
-            .with_context(|| format!("Failed to create {savefile:?}"))?;
-        f.write_all(
-            serde_json::to_string_pretty(&self.state.saved_state)
-                .with_context(|| format!("Failed to serialise {:#?}", self.state.saved_state))?
-                .as_bytes(),
-        )
-        .with_context(|| format!("Failed to write to {savefile:?}"))?;
         Ok(())
     }
 }

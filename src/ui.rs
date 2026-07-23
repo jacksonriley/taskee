@@ -1,5 +1,6 @@
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::Modifier;
+use ratatui::text::Span;
 use ratatui::{
     Frame,
     style::{Style, Stylize},
@@ -8,7 +9,7 @@ use ratatui::{
     widgets::{Block, List, ListItem},
 };
 
-use crate::{App, EditingFocus, Mode};
+use crate::{App, EditingFocus, Mode, update};
 
 impl<'a> App<'a> {
     pub(crate) fn draw(&mut self, frame: &mut Frame) {
@@ -83,23 +84,24 @@ impl<'a> App<'a> {
     }
 
     pub(crate) fn get_instructions(&self) -> Line<'static> {
-        match self.mode {
-            Mode::Main => Line::from(vec![
-                " Add task ".into(),
-                "<O>".blue().bold(),
-                " Quit and save ".into(),
-                "<Esc/Q> ".blue().bold(),
-            ]),
-            Mode::Editing(_) => Line::from(vec![
-                " Move between input fields ".into(),
-                "<(Shift) Tab>".blue().bold(),
-                " Newline ".into(),
-                "<Alt+Enter> ".blue().bold(),
-                " Save ".into(),
-                "<Enter> ".blue().bold(),
-                " Quit ".into(),
-                "<Esc> ".blue().bold(),
-            ]),
+        let bindings = match self.mode {
+            Mode::Main => update::main::MAIN_BINDINGS,
+            Mode::Editing(_) => update::editing::EDITING_BINDINGS,
+        };
+
+        let mut spans: Vec<Span<'static>> = vec![];
+        spans.push(" ".into());
+        for binding in bindings {
+            if let Some([desc, keybinding]) = binding.description {
+                spans.push(desc.into());
+                spans.push(" ".into());
+                spans.push(keybinding.blue().bold());
+                spans.push(" | ".into());
+            }
         }
+        spans.pop(); // Remove last ' | '
+        spans.push(" ".into());
+
+        Line::from(spans)
     }
 }
